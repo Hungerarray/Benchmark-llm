@@ -61,143 +61,153 @@ containerd-bench/
 ### Phase 1: Foundation
 
 #### Task 1: Project Structure Setup
-- [ ] Create `containerd-bench/` directory
-- [ ] Create `pkg/benchmark/` directory
-- [ ] Create `tests/integration/` directory
-- [ ] Create `examples/` directory
-- [ ] Initialize Go module with `go mod init github.com/[username]/benchmark-llm-estargz/containerd-bench`
-- [ ] Add containerd dependencies to go.mod
-  - [ ] `github.com/containerd/containerd`
-  - [ ] `github.com/opencontainers/runtime-spec`
-  - [ ] `github.com/opencontainers/image-spec`
-- [ ] Run `go mod tidy`
-- [ ] Create basic `.gitignore` for Go project
+- [x] Create `containerd-bench/` directory
+- [x] Create `pkg/benchmark/` directory
+- [x] Create `tests/integration/` directory
+- [x] Create `examples/` directory
+- [x] Initialize Go module with `go mod init github.com/[username]/benchmark-llm-estargz/containerd-bench`
+- [x] Add containerd dependencies to go.mod
+  - [x] `github.com/containerd/containerd`
+  - [x] `github.com/opencontainers/runtime-spec`
+  - [x] `github.com/opencontainers/image-spec`
+- [x] Run `go mod tidy`
+- [x] Create basic `.gitignore` for Go project
 
 **Acceptance Criteria**:
-- Directory structure exists
-- `go.mod` is properly initialized with required dependencies
-- Project builds without errors
+- [x] Directory structure exists
+- [x] `go.mod` is properly initialized with required dependencies
+- [x] Project builds without errors
+
+**Status**: ✅ COMPLETE
 
 ---
 
-#### Task 2: Implement Logger (logger.go)
-- [ ] Define `TimingResult` struct with fields:
-  - [ ] `TraceID string`
-  - [ ] `Operation string`
-  - [ ] `DurationMS int64`
-  - [ ] `Timestamp time.Time`
-  - [ ] `Metadata map[string]interface{}`
-  - [ ] `Status string` (success/error)
-  - [ ] `Error string` (optional error message)
-- [ ] Add JSON tags to `TimingResult` fields
-- [ ] Define `Logger` struct with fields:
-  - [ ] `writer io.Writer` (for JSON Lines output)
-  - [ ] `mu sync.Mutex` (for thread-safe writes)
-- [ ] Implement `NewLogger(outputPath string) (*Logger, error)`
-  - [ ] Open/create output file
-  - [ ] Return Logger instance
-- [ ] Implement `Logger.Log(result TimingResult) error`
-  - [ ] Marshal TimingResult to JSON
-  - [ ] Write JSON + newline to writer
-  - [ ] Flush to ensure immediate write
-- [ ] Implement `Logger.Close() error`
-  - [ ] Close underlying file
+#### Task 2: Implement Logger (logger.go) ✅ COMPLETE
+- [x] Define `TimingResult` struct with fields:
+  - [x] `TraceID string`
+  - [x] `Operation string`
+  - [x] `DurationMS int64`
+  - [x] `Timestamp time.Time`
+  - [x] `Metadata map[string]interface{}`
+  - [x] `Status string` (success/error)
+  - [x] `Error string` (optional error message)
+- [x] Add JSON tags to `TimingResult` fields
+- [x] Define `Logger` struct with fields:
+  - [x] `writer io.Writer` (for JSON Lines output)
+  - [x] `mu sync.Mutex` (for thread-safe writes)
+- [x] Implement `NewLogger(outputPath string) (*Logger, error)`
+  - [x] Open/create output file
+  - [x] Return Logger instance
+- [x] Implement `Logger.Log(result TimingResult) error`
+  - [x] Marshal TimingResult to JSON
+  - [x] Write JSON + newline to writer
+  - [x] Flush to ensure immediate write
+- [x] Implement `Logger.Close() error`
+  - [x] Close underlying file
 
 **Acceptance Criteria**:
-- TimingResult marshals to proper JSON format
-- Logger writes JSON Lines correctly
-- Concurrent writes are safe (mutex protected)
-- File is properly closed on cleanup
+- [x] TimingResult marshals to proper JSON format
+- [x] Logger writes JSON Lines correctly
+- [x] Concurrent writes are safe (mutex protected)
+- [x] File is properly closed on cleanup
+
+**Location**: `containerd-bench/pkg/benchmark/logger.go`
 
 ---
 
-#### Task 3: Implement Trace Context (trace.go)
-- [ ] Define `TraceContext` struct with fields:
-  - [ ] `ID string` (unique trace identifier)
-  - [ ] `logger *Logger` (reference to logger)
-  - [ ] `client *containerd.Client` (reference to containerd client)
-  - [ ] `namespace string` (containerd namespace)
-- [ ] Implement `generateTraceID() string`
-  - [ ] Use UUID or timestamp-based ID generation
-  - [ ] Ensure uniqueness
-- [ ] Implement helper function `timeOperation(name string, fn func() error) (time.Duration, error)`
-  - [ ] Capture start time
-  - [ ] Execute function
-  - [ ] Calculate duration
-  - [ ] Return duration and any error
-- [ ] Implement `TraceContext.logResult(operation string, duration time.Duration, metadata map[string]interface{}, err error)`
-  - [ ] Create TimingResult
-  - [ ] Set trace ID
-  - [ ] Set timestamp
-  - [ ] Set status based on error
-  - [ ] Call logger.Log()
+#### Task 3: Implement Trace Context (trace.go) ✅ COMPLETE
+- [x] Define `TraceContext` struct with fields:
+  - [x] `ID string` (unique trace identifier)
+  - [x] `logger *Logger` (reference to logger)
+  - [x] `client *containerd.Client` (reference to containerd client)
+  - [x] `namespace string` (containerd namespace)
+- [x] Implement `generateTraceID() string`
+  - [x] Use UUID or timestamp-based ID generation
+  - [x] Ensure uniqueness
+- [x] Implement helper function `timeOperation(name string, fn func() error) (time.Duration, error)`
+  - [x] Capture start time
+  - [x] Execute function
+  - [x] Calculate duration
+  - [x] Return duration and any error
+- [x] Implement `TraceContext.logResult(operation string, duration time.Duration, metadata map[string]interface{}, err error)`
+  - [x] Create TimingResult
+  - [x] Set trace ID
+  - [x] Set timestamp
+  - [x] Set status based on error
+  - [x] Call logger.Log()
 
 **Acceptance Criteria**:
-- Trace IDs are unique
-- timeOperation accurately measures duration
-- logResult correctly formats and logs timing data
-- Errors are properly captured in log
+- [x] Trace IDs are unique
+- [x] timeOperation accurately measures duration
+- [x] logResult correctly formats and logs timing data
+- [x] Errors are properly captured in log
+
+**Location**: `containerd-bench/pkg/benchmark/trace.go`
 
 ---
 
-#### Task 4: Implement Options Pattern (options.go)
-- [ ] Define `ContainerOptions` struct with fields:
-  - [ ] `Snapshotter string`
-  - [ ] `Namespace string`
-  - [ ] `Command []string`
-  - [ ] `Env map[string]string`
-  - [ ] `Labels map[string]string`
-  - [ ] `GPUEnabled bool`
-  - [ ] `Image string`
-- [ ] Define `Option` function type: `type Option func(*ContainerOptions)`
-- [ ] Implement default options in `NewContainerOptions() *ContainerOptions`
-  - [ ] Set Namespace to "default"
-  - [ ] Initialize empty maps
-- [ ] Implement option functions:
-  - [ ] `WithSnapshotter(s string) Option`
-  - [ ] `WithNamespace(ns string) Option`
-  - [ ] `WithCommand(cmd []string) Option`
-  - [ ] `WithEnv(env map[string]string) Option`
-  - [ ] `WithLabels(labels map[string]string) Option`
-  - [ ] `WithGPU(enabled bool) Option`
-  - [ ] `WithImage(img string) Option`
-- [ ] Implement `applyOptions(opts ...Option) *ContainerOptions`
-  - [ ] Create default options
-  - [ ] Apply each option in order
-  - [ ] Return configured options
+#### Task 4: Implement Options Pattern (options.go) ✅ COMPLETE
+- [x] Define `ContainerOptions` struct with fields:
+  - [x] `Snapshotter string`
+  - [x] `Namespace string`
+  - [x] `Command []string`
+  - [x] `Env map[string]string`
+  - [x] `Labels map[string]string`
+  - [x] `GPUEnabled bool`
+  - [x] `Image string`
+- [x] Define `Option` function type: `type Option func(*ContainerOptions)`
+- [x] Implement default options in `NewContainerOptions() *ContainerOptions`
+  - [x] Set Namespace to "default"
+  - [x] Initialize empty maps
+- [x] Implement option functions:
+  - [x] `WithSnapshotter(s string) Option`
+  - [x] `WithNamespace(ns string) Option`
+  - [x] `WithCommand(cmd []string) Option`
+  - [x] `WithEnv(env map[string]string) Option`
+  - [x] `WithLabels(labels map[string]string) Option`
+  - [x] `WithGPU(enabled bool) Option`
+  - [x] `WithImage(img string) Option`
+- [x] Implement `applyOptions(opts ...Option) *ContainerOptions`
+  - [x] Create default options
+  - [x] Apply each option in order
+  - [x] Return configured options
 
 **Acceptance Criteria**:
-- Options can be chained fluently
-- Default values are sensible
-- Options override defaults correctly
-- Multiple options work together
+- [x] Options can be chained fluently
+- [x] Default values are sensible
+- [x] Options override defaults correctly
+- [x] Multiple options work together
+
+**Location**: `containerd-bench/pkg/benchmark/options.go`
 
 ---
 
-#### Task 5: Implement Benchmark Client (client.go)
-- [ ] Define `BenchmarkClient` struct with fields:
-  - [ ] `client *containerd.Client`
-  - [ ] `logger *Logger`
-  - [ ] `socketPath string`
-- [ ] Implement `NewClient(socketPath, logPath string) (*BenchmarkClient, error)`
-  - [ ] Validate socketPath exists
-  - [ ] Create containerd client connection
-  - [ ] Initialize logger with logPath
-  - [ ] Return BenchmarkClient instance
-- [ ] Implement `BenchmarkClient.NewTrace(traceID string) *TraceContext`
-  - [ ] Generate trace ID if empty
-  - [ ] Create TraceContext with client and logger references
-  - [ ] Return TraceContext
-- [ ] Implement `BenchmarkClient.Close() error`
-  - [ ] Close logger
-  - [ ] Close containerd client
-  - [ ] Return any errors
+#### Task 5: Implement Benchmark Client (client.go) ✅ COMPLETE
+- [x] Define `BenchmarkClient` struct with fields:
+  - [x] `client *containerd.Client`
+  - [x] `logger *Logger`
+  - [x] `socketPath string`
+- [x] Implement `NewClient(socketPath, logPath string) (*BenchmarkClient, error)`
+  - [x] Validate socketPath exists
+  - [x] Create containerd client connection
+  - [x] Initialize logger with logPath
+  - [x] Return BenchmarkClient instance
+- [x] Implement `BenchmarkClient.NewTrace(traceID string) *TraceContext`
+  - [x] Generate trace ID if empty
+  - [x] Create TraceContext with client and logger references
+  - [x] Return TraceContext
+- [x] Implement `BenchmarkClient.Close() error`
+  - [x] Close logger
+  - [x] Close containerd client
+  - [x] Return any errors
 
 **Acceptance Criteria**:
-- Client connects to containerd successfully
-- Multiple traces can be created
-- Cleanup properly closes all resources
-- Errors are properly returned
+- [x] Client connects to containerd successfully
+- [x] Multiple traces can be created
+- [x] Cleanup properly closes all resources
+- [x] Errors are properly returned
+
+**Location**: `containerd-bench/pkg/benchmark/client.go`
 
 ---
 
