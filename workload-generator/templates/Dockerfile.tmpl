@@ -1,0 +1,12 @@
+FROM python:3.10-slim
+
+WORKDIR /workload
+
+# Generate {{.FileCount}} files of {{.FileSizeMB}}MB each
+RUN for i in $(seq 1 {{.FileCount}}); do \
+    dd if=/dev/urandom of=/workload/file_$i.dat bs=1M count={{.FileSizeMB}} 2>/dev/null && \
+    echo "Generated file $i/{{.FileCount}}"; \
+    done
+
+COPY workload.py /workload/
+CMD ["python", "/workload/workload.py"]

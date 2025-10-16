@@ -1,0 +1,16 @@
+| Image | Regular (gzip) | eStargz | Overhead (MB) | Overhead (%) |
+|-------|----------------|---------|---------------|--------------|
+| workload-1024mb-few-large      |        1.04 GB |        1.05 GB |          3.85 |        0.36% |
+| workload-1024mb-many-small     |        1.04 GB |        1.05 GB |          3.86 |        0.36% |
+| workload-2048mb-few-large      |        2.05 GB |        2.05 GB |          3.86 |        0.18% |
+| workload-2048mb-many-small     |        2.05 GB |        2.05 GB |          3.89 |        0.19% |
+| workload-4096mb-few-large      |        4.05 GB |        4.05 GB |          3.90 |        0.09% |
+| workload-4096mb-many-small     |        4.05 GB |        4.05 GB |          3.96 |        0.10% |
+| workload-512mb-few-large       |         558 MB |         562 MB |          3.84 |        0.69% |
+| workload-512mb-many-small      |         558 MB |         562 MB |          3.84 |        0.69% |
+| workload-64mb-few-large        |         110 MB |         113 MB |          3.83 |        3.49% |
+| workload-64mb-many-small       |         110 MB |         113 MB |          3.83 |        3.49% |
+| workload-8192mb-few-large      |        8.05 GB |        8.05 GB |          3.98 |        0.05% |
+| workload-8192mb-many-small     |        8.05 GB |        8.05 GB |          4.09 |        0.05% |
+| workload-8mb-few-large         |          54 MB |          57 MB |          3.83 |        7.13% |
+| workload-8mb-many-small        |          54 MB |          57 MB |          3.83 |        7.13% |
