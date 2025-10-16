@@ -381,10 +381,72 @@ func main() {
 
 ## Advanced Topics
 
-### Snapshotter Selection
+### Understanding Snapshotters
 
-Different snapshotters for different use cases:
+#### What is a Snapshotter?
 
+A **snapshotter** is a pluggable storage backend in containerd that manages the **root filesystem** for containers. It's responsible for:
+
+1. **Unpacking image layers** into a usable filesystem
+2. **Creating snapshots** (filesystem states) for containers
+3. **Managing copy-on-write** operations efficiently
+4. **Cleaning up** when containers are removed
+
+Think of it as the "storage driver" that turns layered container images into actual filesystems that containers can use.
+
+#### The Problem Snapshotters Solve
+
+Container images are made of layers (base OS + libraries + application + data). When you pull an image, containerd needs to:
+1. Download each layer
+2. Extract/unpack them
+3. Stack them together to create a unified filesystem
+4. Make it available to the container
+
+**The snapshotter handles steps 2-4.**
+
+#### Snapshot Hierarchy
+
+```
+Image Layers (read-only, shared across containers)
+    ↓
+Base Snapshot (created from image)
+    ↓
+Container Snapshot (copy-on-write layer for this container)
+    ↓
+Container sees: unified filesystem view
+```
+
+**Example**:
+```go
+// When you create a container
+container, err := client.NewContainer(ctx, "my-container",
+    containerd.WithImage(image),
+    containerd.WithNewSnapshot("snap-123", image),  // Snapshotter creates this
+    containerd.WithSnapshotter("overlayfs"),        // Which snapshotter to use
+)
+```
+
+**What happens**:
+1. Snapshotter unpacks image layers into a "base snapshot"
+2. Creates a new "active snapshot" for the container (copy-on-write layer)
+3. Container sees a unified filesystem but writes go to its own layer
+4. When container is removed, only the container's layer is deleted (image layers remain for reuse)
+
+---
+
+### Available Snapshotters
+
+#### 1. overlayfs (Default)
+
+**Technology**: Linux OverlayFS filesystem
+
+**How it works**:
+- Stacks multiple directories as "layers"
+- Lower layers (from image) are read-only
+- Upper layer (for container) is read-write
+- Union mount presents them as one filesystem
+
+**Usage**:
 ```go
 // Use overlayfs (default, fast)
 container, err := client.NewContainer(ctx, id,
@@ -392,22 +454,224 @@ container, err := client.NewContainer(ctx, id,
     containerd.WithNewSnapshot(snapshotID, image),
     // ...
 )
+```
 
-// Use stargz (lazy pulling)
+**Pros**:
+- Fast and efficient
+- Standard on most Linux systems
+- Low overhead
+- Good for normal use cases
+
+**Cons**:
+- Requires full image download before container starts
+- All layers must be unpacked locally
+- Not suitable for very large images (10GB+)
+
+**Use case**: Standard containers, when image is fully available locally
+
+**Directory structure**:
+```
+/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/
+├── snapshots/
+│   ├── 1/          (base layer - OS)
+│   ├── 2/          (layer 2 - libraries)
+│   ├── 3/          (layer 3 - application)
+│   └── 4/          (layer 4 - data/models)
+```
+
+---
+
+#### 2. stargz (Lazy Pulling)
+
+**Technology**: Stargz Snapshotter with eStargz format
+
+**How it works**:
+- Image layers stored in seekable tar.gz format (stargz)
+- Only downloads the file table of contents (TOC) initially
+- Fetches individual files/chunks on-demand via HTTP range requests
+- Caches fetched data locally for subsequent access
+
+**Usage**:
+```go
+// Pull with stargz snapshotter
+image, err := client.Pull(ctx, "localhost:5000/llama:esgz",
+    containerd.WithPullUnpack,
+    containerd.WithPullSnapshotter("stargz"))  // Important for lazy pulling!
+
+// Create container with stargz
 container, err := client.NewContainer(ctx, id,
+    containerd.WithImage(image),
     containerd.WithSnapshotter("stargz"),
     containerd.WithNewSnapshot(snapshotID, image),
     // ...
 )
 ```
 
-**Available Snapshotters**:
-- `overlayfs` - Standard overlay filesystem (default) - [Docs](https://pkg.go.dev/github.com/containerd/containerd/snapshots/overlay)
-- `native` - Native filesystem snapshots - [Docs](https://pkg.go.dev/github.com/containerd/containerd/snapshots/native)
-- `stargz` - Lazy pulling with eStargz format - [GitHub](https://github.com/containerd/stargz-snapshotter)
-- `devmapper` - Device mapper thin provisioning - [Docs](https://pkg.go.dev/github.com/containerd/containerd/snapshots/devmapper)
-- `btrfs` - Btrfs subvolumes
-- `zfs` - ZFS clones
+**Pros**:
+- Container starts in seconds (doesn't wait for full pull)
+- Only downloads data that's actually accessed
+- Huge benefit for large images (multi-GB LLM models)
+- Reduces bandwidth and storage usage
+
+**Cons**:
+- First access to files has network latency
+- Requires special image format (eStargz)
+- Needs stargz-snapshotter daemon running
+- Slightly more complex setup
+
+**Use case**: Large images (7GB+ LLM models), fast startup critical, bandwidth-constrained environments
+
+**Pull behavior comparison**:
+```
+overlayfs (7GB image):
+- Download all layers: 180 seconds
+- Container start: 1 second
+- Total: 181 seconds
+
+stargz (same 7GB image in eStargz format):
+- Download TOC only: 0.5 seconds
+- Container start: 0.5 seconds
+- Runtime: fetch chunks on-demand (2-10s total over time)
+- Total to running: 1 second (180x faster!)
+```
+
+**References**:
+- [stargz-snapshotter GitHub](https://github.com/containerd/stargz-snapshotter)
+- [eStargz Format Spec](https://github.com/containerd/stargz-snapshotter/blob/main/docs/stargz-estargz.md)
+
+---
+
+#### 3. native
+
+**Technology**: Simple directory-based snapshots
+
+**How it works**:
+- Full copies of filesystem for each snapshot
+- No overlay or copy-on-write
+
+**Usage**:
+```go
+container, err := client.NewContainer(ctx, id,
+    containerd.WithSnapshotter("native"),
+    // ...
+)
+```
+
+**Pros**:
+- Simple, works everywhere
+- No special kernel features needed
+
+**Cons**:
+- Very inefficient (full copies consume lots of space)
+- Slow snapshot creation
+
+**Use case**: Compatibility fallback, testing, systems without overlayfs support
+
+---
+
+#### 4. Advanced Snapshotters
+
+**devmapper** - Device mapper thin provisioning at block level - [Docs](https://pkg.go.dev/github.com/containerd/containerd/snapshots/devmapper)
+
+**btrfs** - Btrfs filesystem snapshots (copy-on-write at filesystem level)
+
+**zfs** - ZFS snapshots and clones (copy-on-write with compression)
+
+These use advanced storage features for efficient snapshotting but require specific filesystem/device setup.
+
+---
+
+### Snapshotter Selection: Pull vs Create
+
+**Critical for benchmarking**: You must specify the snapshotter at **BOTH** pull and container creation for optimal behavior.
+
+#### During Pull (WithPullSnapshotter)
+
+```go
+// Tells containerd HOW to unpack image layers
+image, err := client.Pull(ctx, imageRef,
+    containerd.WithPullUnpack,
+    containerd.WithPullSnapshotter("stargz"))  // Specifies unpacking strategy
+```
+
+- Determines **how image layers are processed**
+- For stargz: Sets up remote mounts instead of unpacking all data
+- For overlayfs: Unpacks all layers to local disk
+- **This is where lazy pulling is enabled!**
+
+#### During Container Creation (WithSnapshotter)
+
+```go
+// Tells containerd which snapshotter manages this container
+container, err := client.NewContainer(ctx, id,
+    containerd.WithSnapshotter("stargz"))  // Must match pull snapshotter
+```
+
+- Determines **which snapshotter manages the container's snapshot**
+- Must match the one used during pull for compatibility
+- Creates the container's read-write layer
+
+#### Why Both Matter
+
+**Correct** (enables lazy pulling for eStargz):
+```go
+// Pull with stargz - downloads TOC only
+image, _ := client.Pull(ctx, "image:esgz",
+    containerd.WithPullUnpack,
+    containerd.WithPullSnapshotter("stargz"))  // Lazy pulling enabled!
+
+// Create with stargz - uses lazy-pulled data
+container, _ := client.NewContainer(ctx, id,
+    containerd.WithSnapshotter("stargz"))
+```
+
+**Incorrect** (loses lazy pulling benefit):
+```go
+// Pull without snapshotter - uses default (overlayfs)
+image, _ := client.Pull(ctx, "image:esgz",
+    containerd.WithPullUnpack)  // Downloads everything! ❌
+
+// Create with stargz - too late, already downloaded
+container, _ := client.NewContainer(ctx, id,
+    containerd.WithSnapshotter("stargz"))
+```
+
+---
+
+### Snapshotter Comparison for LLM Benchmarking
+
+| Aspect | overlayfs | stargz (eStargz) |
+|--------|-----------|------------------|
+| **Pull Time** (7GB image) | ~180s | ~0.5s |
+| **Start Time** | ~1s | ~2s (includes initial fetch) |
+| **Total to Running** | ~181s | ~2.5s |
+| **Runtime Behavior** | All local, no latency | Fetches on-demand (cached) |
+| **Disk Usage** | Full 7GB | Only accessed data (~2-4GB) |
+| **Best For** | Repeated runs, local dev | First run, CI/CD, fast startup |
+
+**For benchmarking LLM containers**: Use both to compare the performance difference!
+
+```go
+// Benchmark 1: Traditional approach with overlayfs
+trace1 := client.NewTrace("bench-overlayfs")
+trace1.PullImage(ctx, "localhost:5000/llama:base", "overlayfs")
+// Measures: 180 seconds pull time
+
+// Benchmark 2: Lazy pulling with stargz
+trace2 := client.NewTrace("bench-stargz")
+trace2.PullImage(ctx, "localhost:5000/llama:esgz", "stargz")
+// Measures: 0.5 seconds pull time (60x faster!)
+```
+
+---
+
+### Snapshotter Resources
+
+**Documentation**:
+- [overlayfs](https://pkg.go.dev/github.com/containerd/containerd/snapshots/overlay)
+- [native](https://pkg.go.dev/github.com/containerd/containerd/snapshots/native)
+- [stargz-snapshotter](https://github.com/containerd/stargz-snapshotter)
+- [devmapper](https://pkg.go.dev/github.com/containerd/containerd/snapshots/devmapper)
 
 ### GPU Support (Nvidia Runtime)
 

@@ -43,16 +43,22 @@ func NewClient(socketPath, logPath string) (*BenchmarkClient, error) {
 
 // NewTrace creates a new trace context for a benchmark run
 // If traceID is empty, a new UUID will be generated
-func (bc *BenchmarkClient) NewTrace(traceID string) *TraceContext {
+// Optional namespace can be provided as second parameter, defaults to "default"
+func (bc *BenchmarkClient) NewTrace(traceID string, namespace ...string) *TraceContext {
 	if traceID == "" {
 		traceID = generateTraceID()
+	}
+
+	ns := "default"
+	if len(namespace) > 0 && namespace[0] != "" {
+		ns = namespace[0]
 	}
 
 	return &TraceContext{
 		ID:        traceID,
 		logger:    bc.logger,
 		client:    bc.client,
-		namespace: "default", // default namespace, can be overridden via options
+		namespace: ns,
 	}
 }
 

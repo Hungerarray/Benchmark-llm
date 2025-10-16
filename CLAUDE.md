@@ -126,6 +126,206 @@ The `setup.sh` script uses these key variables:
 
 Edit these variables in `setup.sh` to work with different LLM images or registry configurations.
 
+## Containerd Benchmark Framework
+
+### Overview
+
+The `containerd-bench/` directory contains a Go framework for programmatic benchmarking of container operations with containerd. This framework enables accurate performance measurements comparing different snapshotters (overlayfs vs stargz/eStargz) for large container images.
+
+**Location**: `containerd-bench/`
+**Language**: Go 1.21+
+**Purpose**: Measure and compare container lifecycle performance
+
+### Framework Architecture
+
+```
+containerd-bench/
+├── pkg/benchmark/          # Core framework
+│   ├── client.go          # BenchmarkClient - main entry point
+│   ├── operations.go      # Container lifecycle operations
+│   ├── options.go         # Functional options pattern
+│   ├── trace.go           # Trace context for grouping operations
+│   └── logger.go          # JSON Lines logging
+├── examples/              # Example programs
+│   └── simple_benchmark.go
+├── docs/                  # Documentation
+│   ├── PHASE1_COMPLETE.md
+│   ├── PHASE2_COMPLETE.md
+│   └── ENHANCEMENT_SNAPSHOTTER_PULL.md
+└── README.md             # Framework documentation
+```
+
+### Key Components
+
+**BenchmarkClient**: Manages containerd connection and creates traces
+```go
+client, err := benchmark.NewClient(
+    "/run/containerd/containerd.sock",
+    "benchmark.jsonl",
+)
+defer client.Close()
+```
+
+**TraceContext**: Groups related operations with unique trace ID
+```go
+trace := client.NewTrace("my-benchmark")
+```
+
+**Operations** (all with automatic timing):
+- `PullImage(ctx, imageRef, snapshotter)` - Pull with snapshotter selection
+- `CreateContainer(ctx, ...opts)` - Create with functional options
+- `StartContainer(ctx, containerID)` - Start (creates + starts task)
+- `StopContainer(ctx, containerID, timeout)` - Stop with SIGTERM/SIGKILL
+- `RemoveContainer(ctx, containerID)` - Remove container and task
+- `RemoveImage(ctx, imageRef)` - Remove image
+
+**Functional Options**:
+- `WithImage(img)` - Set image (required)
+- `WithSnapshotter(s)` - Set snapshotter
+- `WithCommand(cmd)` - Override command
+- `WithEnv(env)` - Set environment variables
+- `WithLabels(labels)` - Add labels
+- `WithGPU(enabled)` - Enable GPU support
+
+### Usage Example
+
+```go
+package main
+
+import (
+    "context"
+    "containerd-bench/pkg/benchmark"
+)
+
+func main() {
+    client, _ := benchmark.NewClient(
+        "/run/containerd/containerd.sock",
+        "benchmark.jsonl",
+    )
+    defer client.Close()
+
+    trace := client.NewTrace("llama-benchmark")
+    ctx := context.Background()
+
+    // Pull with stargz (lazy pulling)
+    trace.PullImage(ctx, "localhost:5000/llama:esgz", "stargz")
+
+    // Create container
+    containerID, _ := trace.CreateContainer(ctx,
+        benchmark.WithImage("localhost:5000/llama:esgz"),
+        benchmark.WithSnapshotter("stargz"),
+        benchmark.WithCommand([]string{"sleep", "30"}),
+    )
+
+    // Start and cleanup
+    trace.StartContainer(ctx, containerID)
+    // ... workload ...
+    trace.StopContainer(ctx, containerID, 10*time.Second)
+    trace.RemoveContainer(ctx, containerID)
+}
+```
+
+### Output Format
+
+Results logged in JSON Lines format:
+```jsonl
+{"trace_id":"llama-benchmark","operation":"PullImage","duration_ms":500,"timestamp":"2025-10-16T10:00:00Z","metadata":{"image":"localhost:5000/llama:esgz","snapshotter":"stargz"},"status":"success"}
+{"trace_id":"llama-benchmark","operation":"CreateContainer","duration_ms":120,"timestamp":"2025-10-16T10:00:01Z","metadata":{"container_id":"bench-a1b2c3d4","snapshotter":"stargz"},"status":"success"}
+```
+
+### Analyzing Results
+
+```bash
+# View all results
+cat benchmark.jsonl | jq '.'
+
+# Filter by trace
+cat benchmark.jsonl | jq 'select(.trace_id == "llama-benchmark")'
+
+# Calculate total time
+cat benchmark.jsonl | jq -s 'map(select(.trace_id == "llama-benchmark")) | map(.duration_ms) | add'
+
+# Compare snapshotters
+cat benchmark.jsonl | jq -s 'group_by(.metadata.snapshotter) | map({
+    snapshotter: .[0].metadata.snapshotter,
+    avg_pull_ms: (map(select(.operation == "PullImage").duration_ms) | add / length)
+})'
+```
+
+### Running Example
+
+```bash
+cd containerd-bench
+
+# Run simple benchmark
+go run examples/simple_benchmark.go \
+  -socket=/run/containerd/containerd.sock \
+  -log=benchmark.jsonl \
+  -image=localhost:5000/llama2-7b-cuda:esgz \
+  -snapshotter=stargz
+
+# Build binary
+go build -o bench ./examples/simple_benchmark.go
+sudo ./bench -image=localhost:5000/llama:esgz -snapshotter=stargz
+```
+
+### Important Concepts
+
+**Snapshotter Selection During Pull**:
+- For eStargz images, specify snapshotter during pull to enable lazy pulling
+- `trace.PullImage(ctx, "image:esgz", "stargz")` - Correct, enables lazy pull
+- `trace.PullImage(ctx, "image:esgz", "")` - Wrong, downloads everything
+
+**Performance Expectations** (7GB LLM image):
+- overlayfs: Pull ~180s, Start ~1s → Total: ~181s
+- stargz: Pull ~0.5s, Start ~2.5s → Total: ~3s (60x faster!)
+
+### Adding Custom Operations
+
+```go
+// In operations.go
+func (tc *TraceContext) MyOperation(ctx context.Context, arg string) error {
+    metadata := map[string]interface{}{"arg": arg}
+
+    duration, err := timeOperation(func() error {
+        // Your containerd operation here
+        return nil
+    })
+
+    tc.logResult("MyOperation", duration, metadata, err)
+    return err
+}
+```
+
+### Troubleshooting
+
+**Permission denied**:
+```bash
+sudo usermod -aG containerd $USER
+newgrp containerd
+```
+
+**Unknown snapshotter stargz**:
+```bash
+systemctl status stargz-snapshotter
+```
+
+**Build errors**:
+```bash
+cd containerd-bench
+go mod tidy
+go build ./pkg/benchmark
+```
+
+### Documentation
+
+- **Framework README**: `containerd-bench/README.md`
+- **API Documentation**: `docs/external-api/containerd.md`
+- **Phase Completion**: `containerd-bench/docs/PHASE*.md`
+- **Task List**: `docs/tasks/2025-10-15-001-feature-containerd-benchmark-framework.md`
+
+---
+
 ## Important Notes
 
 - All `ctr-remote` commands require `sudo` as they interact with containerd
@@ -133,6 +333,7 @@ Edit these variables in `setup.sh` to work with different LLM images or registry
 - The `--no-optimize` flag in the optimize command disables content-based optimization (focuses on format conversion only)
 - Images should be removed with `--sync` flag to ensure cleanup is synchronized with the snapshotter
 - The stargz-snapshotter service must be running and healthy before performing image operations
+- **Use the containerd-bench framework** for programmatic benchmarking instead of manual ctr-remote commands
 
 ## Systematic File Naming
 Format: `YYYY-MM-DD-[001-999]-[category]-[four-word-summary].md`
