@@ -8,12 +8,28 @@ PATTERNS=("many-small" "few-large")
 REGISTRY="localhost:5000"
 
 echo "🚀 Starting workload image generation..."
+echo "   Uses ctr-remote to create true eStargz images"
 echo ""
 
-# Setup BuildKit builder if not exists
-if ! docker buildx inspect estargz-builder &>/dev/null; then
-    echo "BuildKit builder not found. Running setup..."
-    ./setup_buildkit.sh
+# Check if ctr-remote is available
+if ! command -v ctr-remote &> /dev/null; then
+    echo "❌ Error: ctr-remote not found in PATH"
+    echo "   Please ensure stargz-snapshotter binaries are installed"
+    echo "   Location: ../stargz/ctr-remote"
+    exit 1
+fi
+
+# Check if stargz-snapshotter service is running
+if ! sudo systemctl is-active --quiet stargz-snapshotter; then
+    echo "⚠️  Warning: stargz-snapshotter service is not running"
+    echo "   Starting service..."
+    sudo systemctl start stargz-snapshotter
+    sleep 2
+    if ! sudo systemctl is-active --quiet stargz-snapshotter; then
+        echo "❌ Error: Failed to start stargz-snapshotter"
+        exit 1
+    fi
+    echo "✅ stargz-snapshotter is running"
     echo ""
 fi
 

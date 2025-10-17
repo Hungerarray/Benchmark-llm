@@ -134,11 +134,11 @@ func generateImage(cfg *Config) (string, string, error) {
 		fmt.Printf("✅ Pushed: %s\n", baseRef)
 	}
 
-	// Build eStargz image
+	// Build eStargz image using ctr-remote optimization
 	if !cfg.SkipEStargz {
-		fmt.Printf("📦 Building eStargz image: %s\n", esgzRef)
-		if err := buildxBuild(buildDir, esgzRef, true); err != nil {
-			return "", "", fmt.Errorf("failed to build eStargz image: %w", err)
+		fmt.Printf("📦 Converting to eStargz: %s\n", esgzRef)
+		if err := convertToEstargz(baseRef, esgzRef); err != nil {
+			return "", "", fmt.Errorf("failed to convert to eStargz: %w", err)
 		}
 		fmt.Printf("✅ Pushed: %s\n", esgzRef)
 	}
@@ -180,22 +180,54 @@ func copyFile(src, dst string) error {
 func buildxBuild(buildDir, imageRef string, estargz bool) error {
 	args := []string{
 		"buildx", "build",
-		"--builder", "estargz-builder",
 		"--platform", "linux/amd64",
 		"-t", imageRef,
+		"--push",
+		buildDir,
 	}
-
-	if estargz {
-		args = append(args, "--output", "type=registry,oci-mediatypes=true,compression=estargz,force-compression=true")
-	} else {
-		args = append(args, "--output", "type=registry")
-	}
-
-	args = append(args, buildDir)
 
 	cmd := exec.Command("docker", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	return cmd.Run()
+}
+
+// convertToEstargz converts a base OCI image to eStargz format using ctr-remote
+func convertToEstargz(baseRef, esgzRef string) error {
+	fmt.Println("  → Pulling base image with ctr-remote...")
+	pullCmd := exec.Command("sudo", "ctr-remote", "image", "pull", baseRef)
+	pullCmd.Stdout = os.Stdout
+	pullCmd.Stderr = os.Stderr
+	if err := pullCmd.Run(); err != nil {
+		return fmt.Errorf("failed to pull base image: %w", err)
+	}
+
+	fmt.Println("  → Optimizing to eStargz format...")
+	optimizeCmd := exec.Command("sudo", "ctr-remote", "image", "optimize",
+		"--no-optimize", "--oci",
+		baseRef, esgzRef)
+	optimizeCmd.Stdout = os.Stdout
+	optimizeCmd.Stderr = os.Stderr
+	if err := optimizeCmd.Run(); err != nil {
+		return fmt.Errorf("failed to optimize image: %w", err)
+	}
+
+	fmt.Println("  → Pushing eStargz image...")
+	pushCmd := exec.Command("sudo", "ctr-remote", "images", "push",
+		"--plain-http", esgzRef)
+	pushCmd.Stdout = os.Stdout
+	pushCmd.Stderr = os.Stderr
+	if err := pushCmd.Run(); err != nil {
+		return fmt.Errorf("failed to push eStargz image: %w", err)
+	}
+
+	fmt.Println("  → Cleaning up local images...")
+	rmCmd := exec.Command("sudo", "ctr-remote", "image", "rm", baseRef, esgzRef)
+	rmCmd.Stdout = os.Stdout
+	rmCmd.Stderr = os.Stderr
+	// Ignore errors on cleanup
+	rmCmd.Run()
+
+	return nil
 }
