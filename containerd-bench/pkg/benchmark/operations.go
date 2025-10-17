@@ -1,13 +1,17 @@
 package benchmark
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/containerd/containerd"
 	"github.com/containerd/containerd/cio"
+	"github.com/containerd/containerd/images"
 	"github.com/containerd/containerd/namespaces"
 	"github.com/containerd/containerd/oci"
 	"github.com/google/uuid"
@@ -243,6 +247,7 @@ func (tc *TraceContext) StopContainer(ctx context.Context, containerID string, t
 }
 
 // RemoveContainer removes a container and its task
+// If the task is still running, it waits for it to exit naturally with a timeout
 func (tc *TraceContext) RemoveContainer(ctx context.Context, containerID string) error {
 	metadata := map[string]interface{}{
 		"container_id": containerID,
@@ -258,10 +263,24 @@ func (tc *TraceContext) RemoveContainer(ctx context.Context, containerID string)
 			return fmt.Errorf("failed to load container: %w", err)
 		}
 
-		// Try to delete task if it exists
+		// Try to get task if it exists
 		task, err := container.Task(nsCtx, nil)
 		if err == nil {
-			// Task exists, delete it
+			// Task exists, wait for it to exit naturally (with timeout)
+			exitStatusC, err := task.Wait(nsCtx)
+			if err == nil {
+				// Wait for task to exit with 30s timeout
+				select {
+				case <-exitStatusC:
+					// Task exited naturally, now delete it
+				case <-time.After(30 * time.Second):
+					// Timeout - force kill and wait
+					task.Kill(nsCtx, syscall.SIGKILL)
+					<-exitStatusC
+				}
+			}
+
+			// Delete the task
 			_, err = task.Delete(nsCtx)
 			if err != nil {
 				return fmt.Errorf("failed to delete task: %w", err)
@@ -282,10 +301,18 @@ func (tc *TraceContext) RemoveContainer(ctx context.Context, containerID string)
 	return err
 }
 
-// RemoveImage removes an image from containerd
-func (tc *TraceContext) RemoveImage(ctx context.Context, imageRef string) error {
+// RemoveImage removes an image from containerd with optional synchronous deletion
+// When sync=true, triggers immediate garbage collection to remove content blobs
+// When sync=false (default), only removes image metadata (content may remain cached)
+func (tc *TraceContext) RemoveImage(ctx context.Context, imageRef string, sync ...bool) error {
+	syncDelete := false
+	if len(sync) > 0 {
+		syncDelete = sync[0]
+	}
+
 	metadata := map[string]interface{}{
-		"image": imageRef,
+		"image":           imageRef,
+		"sync_delete": syncDelete,
 	}
 
 	// Time the remove operation
@@ -295,8 +322,13 @@ func (tc *TraceContext) RemoveImage(ctx context.Context, imageRef string) error 
 		// Get image service
 		imageService := tc.client.ImageService()
 
-		// Delete the image (synchronous)
-		if err := imageService.Delete(nsCtx, imageRef); err != nil {
+		// Delete the image with optional synchronous GC
+		var deleteOpts []images.DeleteOpt
+		if syncDelete {
+			deleteOpts = append(deleteOpts, images.SynchronousDelete())
+		}
+
+		if err := imageService.Delete(nsCtx, imageRef, deleteOpts...); err != nil {
 			return fmt.Errorf("failed to delete image: %w", err)
 		}
 
@@ -305,6 +337,81 @@ func (tc *TraceContext) RemoveImage(ctx context.Context, imageRef string) error 
 
 	// Log the result
 	tc.logResult("RemoveImage", duration, metadata, err)
+
+	return err
+}
+
+// StartContainerAndWaitForReady starts a container and waits for it to output "READY"
+// This measures the complete cold/warm start time including file loading
+func (tc *TraceContext) StartContainerAndWaitForReady(ctx context.Context, containerID string, readySignal string, timeout time.Duration) error {
+	metadata := map[string]interface{}{
+		"container_id":  containerID,
+		"ready_signal":  readySignal,
+		"timeout_s": timeout.Seconds(),
+	}
+
+	// Time the complete operation
+	duration, err := timeOperation(func() error {
+		nsCtx := tc.withNamespace(ctx)
+
+		// Load the container
+		container, err := tc.client.LoadContainer(nsCtx, containerID)
+		if err != nil {
+			return fmt.Errorf("failed to load container: %w", err)
+		}
+
+		// Create pipes for stdout
+		r, w := io.Pipe()
+		defer r.Close()
+
+		// Create task with stdout capture
+		task, err := container.NewTask(nsCtx, cio.NewCreator(cio.WithStreams(nil, w, w)))
+		if err != nil {
+			w.Close()
+			return fmt.Errorf("failed to create task: %w", err)
+		}
+
+		// Channel to signal when ready is found
+		readyChan := make(chan error, 1)
+
+		// Start goroutine to scan for READY signal
+		go func() {
+			defer w.Close()
+			scanner := bufio.NewScanner(r)
+			for scanner.Scan() {
+				line := scanner.Text()
+				if strings.Contains(line, readySignal) {
+					readyChan <- nil
+					return
+				}
+			}
+			if err := scanner.Err(); err != nil {
+				readyChan <- fmt.Errorf("scanner error: %w", err)
+			}
+		}()
+
+		// Start the task
+		if err := task.Start(nsCtx); err != nil {
+			task.Delete(nsCtx)
+			return fmt.Errorf("failed to start task: %w", err)
+		}
+
+		// Wait for READY signal or timeout
+		select {
+		case err := <-readyChan:
+			if err != nil {
+				return fmt.Errorf("error waiting for ready signal: %w", err)
+			}
+			return nil
+		case <-time.After(timeout):
+			return fmt.Errorf("timeout waiting for ready signal after %v", timeout)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+
+	// Log the result
+	tc.logResult("StartAndWaitForReady", duration, metadata, err)
 
 	return err
 }

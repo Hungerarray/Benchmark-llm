@@ -1,10 +1,12 @@
 package benchmark
 
 import (
+	"context"
 	"fmt"
 	"os"
 
 	"github.com/containerd/containerd"
+	"github.com/containerd/containerd/namespaces"
 )
 
 // BenchmarkClient is the main client for running benchmarks
@@ -60,6 +62,45 @@ func (bc *BenchmarkClient) NewTrace(traceID string, namespace ...string) *TraceC
 		client:    bc.client,
 		namespace: ns,
 	}
+}
+
+// CleanupNamespace removes all resources from a namespace and optionally deletes the namespace
+// This is useful for ensuring true cold starts by removing all cached content.
+// Note: Content blobs are shared globally and will be garbage collected by containerd's background GC.
+// Using unique namespaces per iteration ensures fresh image pulls regardless of content store state.
+func (bc *BenchmarkClient) CleanupNamespace(ctx context.Context, namespace string, deleteNamespace bool) error {
+	nsCtx := namespaces.WithNamespace(ctx, namespace)
+
+	// List and remove all containers
+	containers, err := bc.client.Containers(nsCtx)
+	if err == nil {
+		for _, container := range containers {
+			// Try to delete task if it exists
+			task, err := container.Task(nsCtx, nil)
+			if err == nil {
+				task.Delete(nsCtx)
+			}
+			// Delete container
+			container.Delete(nsCtx)
+		}
+	}
+
+	// List and remove all images
+	images, err := bc.client.ImageService().List(nsCtx)
+	if err == nil {
+		for _, image := range images {
+			bc.client.ImageService().Delete(nsCtx, image.Name)
+		}
+	}
+
+	// If requested, delete the namespace itself
+	// Note: This doesn't delete content blobs, but removes namespace metadata
+	if deleteNamespace {
+		nsService := bc.client.NamespaceService()
+		return nsService.Delete(ctx, namespace)
+	}
+
+	return nil
 }
 
 // Close closes the benchmark client and all its resources
