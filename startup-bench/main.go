@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"containerd-bench/pkg/benchmark"
@@ -21,6 +22,8 @@ type Config struct {
 	ReadyTimeout int
 	Iterations   int
 	Namespace    string
+	PlainHttp    bool
+	SkipPull     bool
 }
 
 func main() {
@@ -53,6 +56,8 @@ func parseFlags() *Config {
 	flag.IntVar(&cfg.ReadyTimeout, "ready-timeout", 300, "timeout in seconds to wait for ready signal")
 	flag.IntVar(&cfg.Iterations, "iterations", 1, "number of iterations per benchmark")
 	flag.StringVar(&cfg.Namespace, "namespace", "default", "containerd namespace")
+	flag.BoolVar(&cfg.PlainHttp, "plain-http", false, "use plain HTTP for registry communication")
+	flag.BoolVar(&cfg.SkipPull, "skip-pull", false, "skip pulling image")
 
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [options]\n\n", os.Args[0])
@@ -150,25 +155,48 @@ func runColdStartBenchmark(client *benchmark.BenchmarkClient, cfg *Config) error
 		trace := client.NewTrace(traceID, cfg.Namespace)
 
 		// Step 1: Remove image with synchronous GC (ensure true cold start)
-		fmt.Print("  Removing image with sync GC... ")
-		startTime := time.Now()
-		err := trace.RemoveImage(ctx, cfg.Image, true) // true = synchronous delete + GC
-		if err != nil {
-			fmt.Printf("(not found or already removed)\n")
+
+		var startTime time.Time
+		var err error
+
+		if cfg.SkipPull {
+			fmt.Print("Skipping pulling image")
 		} else {
-			fmt.Printf("done (%v)\n", time.Since(startTime))
+			startTime := time.Now()
+			err := trace.RemoveImage(ctx, cfg.Image, true) // true = synchronous delete + GC
+			if err != nil {
+				fmt.Printf("(not found or already removed)\n")
+			} else {
+				fmt.Printf("done (%v)\n", time.Since(startTime))
+			}
+			fmt.Print("  Removing image with sync GC... ")
 		}
 
 		// Step 2: Pull image
-		fmt.Print("  Pulling image... ")
-		startTime = time.Now()
-		err = trace.PullImage(ctx, cfg.Image, cfg.Snapshotter)
-		if err != nil {
-			return fmt.Errorf("failed to pull image: %w", err)
-		}
-		pullTime := time.Since(startTime)
-		fmt.Printf("done (%v)\n", pullTime)
+		// Auto-detect eStargz images and use RPullImage for lazy pulling
+		var pullTime time.Duration
+		if !cfg.SkipPull {
+			if strings.HasSuffix(cfg.Image, ":esgz") {
+				fmt.Print("  Lazy pulling image (RPullImage)... ")
+				startTime = time.Now()
+				err = trace.RPullImage(ctx, cfg.Image, cfg.PlainHttp)
+				if err != nil {
+					return fmt.Errorf("failed to rpull image: %w", err)
+				}
+				pullTime = time.Since(startTime)
+				fmt.Printf("done (%v)\n", pullTime)
+			} else {
+				fmt.Print("  Pulling image... ")
+				startTime = time.Now()
+				err = trace.PullImage(ctx, cfg.Image, cfg.Snapshotter, cfg.PlainHttp)
+				if err != nil {
+					return fmt.Errorf("failed to pull image: %w", err)
+				}
+				pullTime = time.Since(startTime)
+				fmt.Printf("done (%v)\n", pullTime)
+			}
 
+		}
 		// Step 3: Create container
 		fmt.Print("  Creating container... ")
 		startTime = time.Now()
@@ -223,11 +251,20 @@ func runWarmStartBenchmark(client *benchmark.BenchmarkClient, cfg *Config) error
 	readyTimeout := time.Duration(cfg.ReadyTimeout) * time.Second
 
 	// Pull image once before iterations
-	fmt.Print("Pre-pulling image (one-time)... ")
+	// Auto-detect eStargz images and use RPullImage for lazy pulling
 	traceID := fmt.Sprintf("warm-%s-prepull-%s", cfg.Snapshotter, timestamp())
 	trace := client.NewTrace(traceID, cfg.Namespace)
 	startTime := time.Now()
-	err := trace.PullImage(ctx, cfg.Image, cfg.Snapshotter)
+
+	var err error
+	if strings.HasSuffix(cfg.Image, ":esgz") {
+		fmt.Print("Pre-pulling image with lazy pulling (one-time)... ")
+		err = trace.RPullImage(ctx, cfg.Image, cfg.PlainHttp)
+	} else {
+		fmt.Print("Pre-pulling image (one-time)... ")
+		err = trace.PullImage(ctx, cfg.Image, cfg.Snapshotter, cfg.PlainHttp)
+	}
+
 	if err != nil {
 		return fmt.Errorf("failed to pull image: %w", err)
 	}

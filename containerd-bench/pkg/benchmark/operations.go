@@ -9,11 +9,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/containerd/containerd"
-	"github.com/containerd/containerd/cio"
-	"github.com/containerd/containerd/images"
-	"github.com/containerd/containerd/namespaces"
-	"github.com/containerd/containerd/oci"
+	"github.com/containerd/containerd/v2/client"
+	"github.com/containerd/containerd/v2/core/images"
+	"github.com/containerd/containerd/v2/core/remotes/docker"
+	"github.com/containerd/containerd/v2/core/snapshots"
+	"github.com/containerd/containerd/v2/pkg/cio"
+	"github.com/containerd/containerd/v2/pkg/namespaces"
+	"github.com/containerd/containerd/v2/pkg/oci"
+	stargzconfig "github.com/containerd/stargz-snapshotter/fs/config"
+	"github.com/containerd/stargz-snapshotter/fs/source"
 	"github.com/google/uuid"
 )
 
@@ -25,10 +29,12 @@ func (tc *TraceContext) withNamespace(ctx context.Context) context.Context {
 // PullImage pulls a container image from a registry with optional snapshotter
 // If snapshotter is empty, uses the default snapshotter (typically overlayfs)
 // For eStargz images, specify "stargz" to enable lazy pulling
-func (tc *TraceContext) PullImage(ctx context.Context, imageRef, snapshotter string) error {
+// If plainHttp is true, uses plain HTTP for registry communication
+func (tc *TraceContext) PullImage(ctx context.Context, imageRef, snapshotter string, plainHttp bool) error {
 	metadata := map[string]interface{}{
 		"image":       imageRef,
 		"snapshotter": snapshotter,
+		"plain_http":  plainHttp,
 	}
 
 	// Time the pull operation
@@ -36,14 +42,22 @@ func (tc *TraceContext) PullImage(ctx context.Context, imageRef, snapshotter str
 		nsCtx := tc.withNamespace(ctx)
 
 		// Build pull options
-		pullOpts := []containerd.RemoteOpt{
-			containerd.WithPullUnpack,
+		pullOpts := []client.RemoteOpt{
+			client.WithPullUnpack,
+		}
+
+		// Configure plain HTTP resolver if needed
+		if plainHttp {
+			resolver := docker.NewResolver(docker.ResolverOptions{
+				PlainHTTP: true,
+			})
+			pullOpts = append(pullOpts, client.WithResolver(resolver))
 		}
 
 		// Specify snapshotter if provided
 		// This is crucial for eStargz images to enable lazy pulling
 		if snapshotter != "" {
-			pullOpts = append(pullOpts, containerd.WithPullSnapshotter(snapshotter))
+			pullOpts = append(pullOpts, client.WithPullSnapshotter(snapshotter))
 		}
 
 		// Pull image with options
@@ -54,6 +68,118 @@ func (tc *TraceContext) PullImage(ctx context.Context, imageRef, snapshotter str
 
 	// Log the result
 	tc.logResult("PullImage", duration, metadata, err)
+
+	return err
+}
+
+// RPullConfig holds configuration options for lazy pulling with RPullImage
+type RPullConfig struct {
+	PrefetchSize int64 // Size of data to prefetch (default: 10MB)
+	SkipVerify   bool  // Skip content verification for speed
+}
+
+// RPullOption is a functional option for configuring RPullImage
+type RPullOption func(*RPullConfig)
+
+// WithPrefetchSize sets the prefetch size for lazy pulling
+func WithPrefetchSize(size int64) RPullOption {
+	return func(c *RPullConfig) {
+		c.PrefetchSize = size
+	}
+}
+
+// WithSkipVerify skips content verification during lazy pulling (use for benchmarks)
+func WithSkipVerify(skip bool) RPullOption {
+	return func(c *RPullConfig) {
+		c.SkipVerify = skip
+	}
+}
+
+// RPullImage pulls an eStargz image with lazy pulling enabled using stargz-snapshotter.
+// This uses special label handlers from the stargz-snapshotter module to register layers
+// as "remote" rather than downloading them immediately. Only metadata (manifest, config, TOC)
+// is downloaded during the pull operation.
+//
+// This is the equivalent of `ctr-remote image rpull` but using pure Go APIs.
+// Only use this for eStargz-formatted images with the stargz snapshotter.
+//
+// IMPORTANT: The plainHttp parameter is ignored for RPullImage. Custom resolvers break
+// lazy pulling by forcing full blob downloads. For plain HTTP registries, you MUST
+// configure containerd's host settings instead:
+//   - Create: /etc/containerd/certs.d/<registry-host>/hosts.toml
+//   - Or use localhost/127.0.0.1 (automatically uses plain HTTP)
+//
+// Example:
+//
+//	trace := client.NewTrace("lazy-pull-bench")
+//	err := trace.RPullImage(ctx, "localhost:5000/workload:esgz", false)
+//	// Or with options:
+//	err := trace.RPullImage(ctx, "localhost:5000/workload:esgz", false,
+//	    WithPrefetchSize(20*1024*1024),  // 20MB prefetch
+//	    WithSkipVerify(true),             // Skip verification
+//	)
+func (tc *TraceContext) RPullImage(ctx context.Context, imageRef string, plainHttp bool, opts ...RPullOption) error {
+	// Apply options with defaults
+	config := &RPullConfig{
+		PrefetchSize: 10 * 1024 * 1024, // 10MB default
+		SkipVerify:   false,
+	}
+	for _, opt := range opts {
+		opt(config)
+	}
+
+	metadata := map[string]interface{}{
+		"image":         imageRef,
+		"snapshotter":   "stargz",
+		"prefetch_size": config.PrefetchSize,
+		"skip_verify":   config.SkipVerify,
+		"plain_http":    plainHttp,
+	}
+
+	// Time the rpull operation
+	duration, err := timeOperation(func() error {
+		nsCtx := tc.withNamespace(ctx)
+
+		// Create label handler for lazy pulling
+		// This is what enables on-demand layer fetching
+		labelHandler := source.AppendDefaultLabelsHandlerWrapper(
+			imageRef,
+			config.PrefetchSize,
+		)
+
+		// Build pull options with stargz handlers
+		pullOpts := []client.RemoteOpt{
+			client.WithPullUnpack,
+			client.WithImageHandlerWrapper(labelHandler),
+		}
+
+		// NOTE: Plain HTTP must be configured in stargz-snapshotter daemon config
+		// at /etc/containerd-stargz-grpc/config.toml:
+		//   [[resolver.host."<registry-host>".mirrors]]
+		//   host = "<registry-host>"
+		//   insecure = true
+		//
+		// DO NOT use client.WithResolver() here as it breaks lazy pulling!
+		// The plainHttp parameter is ignored for this reason.
+
+		// Configure snapshotter options
+		var snOpts []snapshots.Opt
+		if config.SkipVerify {
+			snOpts = append(snOpts, snapshots.WithLabels(map[string]string{
+				stargzconfig.TargetSkipVerifyLabel: "true",
+			}))
+		}
+
+		// Add snapshotter with options
+		pullOpts = append(pullOpts, client.WithPullSnapshotter("stargz", snOpts...))
+
+		// Pull with lazy pulling enabled
+		_, pullErr := tc.client.Pull(nsCtx, imageRef, pullOpts...)
+		return pullErr
+	})
+
+	// Log the result
+	tc.logResult("RPullImage", duration, metadata, err)
 
 	return err
 }
@@ -117,24 +243,24 @@ func (tc *TraceContext) CreateContainer(ctx context.Context, opts ...Option) (st
 		}
 
 		// Build container options
-		cOpts := []containerd.NewContainerOpts{
-			containerd.WithImage(image),
+		cOpts := []client.NewContainerOpts{
+			client.WithImage(image),
 		}
 
 		// Add snapshotter if specified (must be before WithNewSnapshot)
 		if containerOpts.Snapshotter != "" {
-			cOpts = append(cOpts, containerd.WithSnapshotter(containerOpts.Snapshotter))
+			cOpts = append(cOpts, client.WithSnapshotter(containerOpts.Snapshotter))
 		}
 
 		// Add snapshot and spec
 		cOpts = append(cOpts,
-			containerd.WithNewSnapshot(snapshotID, image),
-			containerd.WithNewSpec(specOpts...),
+			client.WithNewSnapshot(snapshotID, image),
+			client.WithNewSpec(specOpts...),
 		)
 
 		// Add labels if specified
 		if len(containerOpts.Labels) > 0 {
-			cOpts = append(cOpts, containerd.WithContainerLabels(containerOpts.Labels))
+			cOpts = append(cOpts, client.WithContainerLabels(containerOpts.Labels))
 		}
 
 		// Create the container

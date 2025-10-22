@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/containerd/containerd"
+	"github.com/containerd/containerd/v2/client"
 	"github.com/google/uuid"
 )
 
@@ -12,7 +12,7 @@ import (
 type TraceContext struct {
 	ID        string
 	logger    *Logger
-	client    *containerd.Client
+	client    *client.Client
 	namespace string
 }
 

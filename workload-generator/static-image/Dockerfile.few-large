@@ -1,0 +1,8 @@
+FROM python:3.10-slim
+
+WORKDIR /workload
+
+COPY ./few-large/ /workload/
+
+COPY workload.py /workload/
+CMD ["python", "/workload/workload.py"]

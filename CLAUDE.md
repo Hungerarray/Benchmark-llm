@@ -173,6 +173,7 @@ trace := client.NewTrace("my-benchmark")
 
 **Operations** (all with automatic timing):
 - `PullImage(ctx, imageRef, snapshotter)` - Pull with snapshotter selection
+- `RPullImage(ctx, imageRef, opts...)` - **Lazy pull for eStargz images** (150x faster!)
 - `CreateContainer(ctx, ...opts)` - Create with functional options
 - `StartContainer(ctx, containerID)` - Start (creates + starts task)
 - `StopContainer(ctx, containerID, timeout)` - Stop with SIGTERM/SIGKILL
@@ -225,6 +226,74 @@ func main() {
 }
 ```
 
+### Lazy Pulling with RPullImage ⚡
+
+**NEW (2025-10-17)**: For eStargz images, use `RPullImage()` to enable true lazy pulling with dramatic performance improvements.
+
+**What is Lazy Pulling?**
+- Downloads only metadata (~9KB) instead of full layer blobs (GBs)
+- Layers are fetched on-demand via HTTP range requests during container execution
+- Achieves **150x faster pull times** and **13.9x faster total cold starts** for large images
+
+**When to Use RPullImage**:
+- ✅ eStargz images (`:esgz` tag)
+- ✅ Large images (>1GB) with small working sets
+- ✅ Cold start optimization is critical
+- ✅ Ephemeral workloads
+- ✅ High bandwidth, low latency to registry
+
+**When NOT to Use**:
+- ❌ Regular (non-eStargz) images → Use `PullImage()` instead
+- ❌ Small images (<100MB) → Overhead not worth it
+- ❌ Slow network to registry
+
+**Basic Usage**:
+```go
+trace := client.NewTrace("lazy-pull-benchmark")
+ctx := context.Background()
+
+// RPull eStargz image (metadata only, ~61ms for 2GB image)
+err := trace.RPullImage(ctx, "localhost:5000/workload:esgz")
+
+// Create and start container (on-demand fetching happens here)
+containerID, _ := trace.CreateContainer(ctx,
+    benchmark.WithImage("localhost:5000/workload:esgz"),
+    benchmark.WithSnapshotter("stargz"),
+)
+trace.StartContainer(ctx, containerID)
+```
+
+**With Options**:
+```go
+// Configure prefetch size and skip verification
+err := trace.RPullImage(ctx, "localhost:5000/workload:esgz",
+    benchmark.WithPrefetchSize(20*1024*1024),  // 20MB prefetch
+    benchmark.WithSkipVerify(true),             // Skip verification for speed
+)
+```
+
+**Performance (2GB Image)**:
+- Regular `PullImage()`: 9.178s (downloads 2GB)
+- `RPullImage()`: 0.061s (downloads ~9KB metadata)
+- **Speedup: 150x for pull, 13.9x for total cold start**
+
+**Important Notes**:
+- **Do NOT mix** `PullImage()` and `RPullImage()` for the same image (causes metadata corruption)
+- Always use `snapshotter="stargz"` with RPullImage
+- startup-bench **auto-detects** `:esgz` suffix and uses RPullImage automatically
+
+**Cleanup Before Testing**:
+```bash
+# Remove content blobs to ensure clean state
+sudo ctr-remote content ls | grep workload | awk '{print $1}' | \
+  xargs -I {} sudo ctr-remote content rm {}
+```
+
+**See Also**:
+- Implementation details: `docs/work/2025-10-17-006-feature-rpull-image-implementation.md`
+- Lazy pulling success: `docs/work/2025-10-17-005-learnings-lazy-pulling-success.md`
+- Task document: `docs/tasks/2025-10-17-001-feature-rpull-image-lazy-pulling-operation.md`
+
 ### Output Format
 
 Results logged in JSON Lines format:
@@ -271,14 +340,17 @@ sudo ./bench -image=localhost:5000/llama:esgz -snapshotter=stargz
 
 ### Important Concepts
 
-**Snapshotter Selection During Pull**:
-- For eStargz images, specify snapshotter during pull to enable lazy pulling
-- `trace.PullImage(ctx, "image:esgz", "stargz")` - Correct, enables lazy pull
-- `trace.PullImage(ctx, "image:esgz", "")` - Wrong, downloads everything
+**Lazy Pulling for eStargz Images**:
+- **RECOMMENDED**: Use `RPullImage()` for true lazy pulling (150x faster!)
+  - `trace.RPullImage(ctx, "image:esgz")` - Only downloads metadata (~9KB)
+- **Legacy**: `PullImage()` with stargz snapshotter still downloads everything
+  - `trace.PullImage(ctx, "image:esgz", "stargz")` - Downloads full 2GB
+- **Never mix** both methods on the same image (causes metadata corruption)
 
-**Performance Expectations** (7GB LLM image):
-- overlayfs: Pull ~180s, Start ~1s → Total: ~181s
-- stargz: Pull ~0.5s, Start ~2.5s → Total: ~3s (60x faster!)
+**Performance Expectations (2GB workload image)**:
+- Regular overlayfs: Pull ~9.2s, Start ~0.2s → Total: ~9.4s
+- RPullImage + stargz: Pull ~0.06s, Start ~0.6s → Total: ~0.7s (**13.9x faster!**)
+- **Speedup increases with image size** (4GB: ~18x, 8GB: ~24x)
 
 ### Adding Custom Operations
 
@@ -334,6 +406,8 @@ go build ./pkg/benchmark
 - Images should be removed with `--sync` flag to ensure cleanup is synchronized with the snapshotter
 - The stargz-snapshotter service must be running and healthy before performing image operations
 - **Use the containerd-bench framework** for programmatic benchmarking instead of manual ctr-remote commands
+- **For eStargz images**: Use `RPullImage()` for true lazy pulling (150x faster than regular pull)
+- **startup-bench auto-detects** `:esgz` suffix and automatically uses RPullImage for lazy pulling
 
 ## Systematic File Naming
 Format: `YYYY-MM-DD-[001-999]-[category]-[four-word-summary].md`

@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/containerd/containerd"
-	"github.com/containerd/containerd/namespaces"
+	"github.com/containerd/containerd/v2/client"
+	"github.com/containerd/containerd/v2/pkg/namespaces"
 )
 
 // BenchmarkClient is the main client for running benchmarks
 type BenchmarkClient struct {
-	client     *containerd.Client
+	client     *client.Client
 	logger     *Logger
 	socketPath string
 }
@@ -24,7 +24,7 @@ func NewClient(socketPath, logPath string) (*BenchmarkClient, error) {
 	}
 
 	// Create containerd client connection
-	client, err := containerd.New(socketPath)
+	ctdClient, err := client.New(socketPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to containerd: %w", err)
 	}
@@ -32,12 +32,12 @@ func NewClient(socketPath, logPath string) (*BenchmarkClient, error) {
 	// Initialize logger
 	logger, err := NewLogger(logPath)
 	if err != nil {
-		client.Close()
+		ctdClient.Close()
 		return nil, fmt.Errorf("failed to create logger: %w", err)
 	}
 
 	return &BenchmarkClient{
-		client:     client,
+		client:     ctdClient,
 		logger:     logger,
 		socketPath: socketPath,
 	}, nil
