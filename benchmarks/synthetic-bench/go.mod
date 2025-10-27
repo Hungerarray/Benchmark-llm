@@ -2,7 +2,7 @@ module startup-bench
 
 go 1.25.2
 
-replace containerd-bench => ../containerd-bench
+replace containerd-bench => ../../containerd-bench
 
 require containerd-bench v0.0.0-00010101000000-000000000000
 
