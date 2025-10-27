@@ -11,7 +11,7 @@ retry_until_success() {
 imgs=({mysql-8,wordpress-custom,llama2-7b-cuda}{:base,:esgz,:esgz-opt})
 
 for i in "${imgs[@]}"; do
-    img="ghcr.io/hungerarray/benchmark-llm/${i}"
+    img="183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/${i}"
     echo "=== Pushing image: ${img} ==="
     
     retry_until_success nerdctl push ${img}

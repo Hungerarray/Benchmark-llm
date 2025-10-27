@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	imgName = "ghcr.io/hungerarray/benchmark-llm/mysql-8"
+	imgName = "183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/mysql-8"
 )
 
 var defaultEnv = []string{"MYSQL_RANDOM_ROOT_PASSWORD=1"}

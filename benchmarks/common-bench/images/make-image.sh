@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-PREFIX=ghcr.io/hungerarray/benchmark-llm/
+PREFIX=183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/
 
 
 # creating mysql images

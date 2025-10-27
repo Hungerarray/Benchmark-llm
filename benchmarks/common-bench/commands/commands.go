@@ -18,7 +18,7 @@ const (
 )
 const (
 	lazyPullOption = "--snapshotter=stargz"
-	gpuOption      = "--gpus 1"
+	gpuOption      = "--gpus=1"
 )
 
 const CommandTypeAttr = "command_type"

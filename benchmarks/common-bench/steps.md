@@ -10,3 +10,16 @@ offer the `optimized` version.
 
 > note, all commands for `nerdctl` are run using `sudo` for now. It is possible to setup rootless 
 > but need more time for experimentation.
+
+# Command to get password 
+
+```
+ aws --profile vtxcover ecr get-login-password --region ap-south-1 | sudo nerdctl login --username AWS --password-stdin 183017936378.dkr.ecr.ap-south-1.amazonaws.com
+```
+
+# adding gpus using ctr,
+
+turns out the value on `--gpus`  actually calls out the device number, somehow, `nerdctl` where taking the correct device,
+but the value for my system with single gpu is `--gpus 0` which means GPU device #0 and not 0 gpus. 
+
+It seems `nerdctl` actually means add 1 gpu. and not gpu number 0.

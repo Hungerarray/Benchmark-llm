@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	llama2ImgName = "ghcr.io/hungerarray/benchmark-llm/llama2-7b-cuda"
+	llama2ImgName = "183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/llama2-7b-cuda"
 )
 
 func RunLlama2Benchmark(tracer *tracer.Tracer, numIterations int) (*reports.TimingReport, error) {
