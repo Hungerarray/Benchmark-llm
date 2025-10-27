@@ -37,6 +37,6 @@ IMG=${PREFIX}llama2-7b-cuda
 
 nerdctl build -t ${IMG}:base ./llama2-7b-cuda
 ctr-remote image optimize --oci --no-optimize ${IMG}:base ${IMG}:esgz
-ctr-remote image optimize --oci --gpus 1 ${IMG}:base ${IMG}:esgz-opt
+ctr-remote image optimize --oci --gpus 0 ${IMG}:base ${IMG}:esgz-opt
 
 echo
