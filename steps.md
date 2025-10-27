@@ -91,3 +91,8 @@ edit `/etc/docker/daemon.json`
 
 > Note: to clear snapshots, walk backwards removing the references checking which parent belongs to where
 `sudo ctr snapshots rm $(sudo ctr snapshots ls -q)`
+
+## Generating also report for,
+
+network bandwidth during pulling
+and the size the image takes after pulling

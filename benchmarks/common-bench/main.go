@@ -4,31 +4,62 @@ import (
 	"common_bench/benchmarks"
 	"common_bench/reports"
 	"common_bench/tracer"
+	"flag"
+	"fmt"
 	"log"
 	"os"
 
 	"github.com/google/uuid"
 )
 
-type Config struct {
-}
-
 func main() {
+	// Define command-line flags
+	benchmarkType := flag.String("benchmark", "mysql", "Benchmark type to run: mysql, llama2, or all")
+	iterations := flag.Int("iterations", 1, "Number of iterations to run")
+	flag.Parse()
+
 	t := tracer.NewTracer(uuid.NewString())
 
 	f, err := os.Create("logs.jsonl")
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer f.Close()
 
-	t.LogTo(f)
+	go t.LogTo(f)
 
-	report, err := benchmarks.RunMySqlBenchmark(t, 3)
+	switch *benchmarkType {
+	case "mysql":
+		runMySQLBenchmark(t, *iterations)
+	case "llama2":
+		runLlama2Benchmark(t, *iterations)
+	case "all":
+		runMySQLBenchmark(t, *iterations)
+		fmt.Print("\n\n")
+		runLlama2Benchmark(t, *iterations)
+	default:
+		fmt.Fprintf(os.Stderr, "Unknown benchmark type: %s\n", *benchmarkType)
+		fmt.Fprintf(os.Stderr, "Valid options: mysql, llama2, all\n")
+		os.Exit(1)
+	}
+
+	t.CloseTracer()
+}
+
+func runMySQLBenchmark(t *tracer.Tracer, iterations int) {
+	report, err := benchmarks.RunMySqlBenchmark(t, iterations)
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	reports.PrintReports(report, "MYSQL BENCHMARK")
+}
 
-	t.CloseTracer()
+func runLlama2Benchmark(t *tracer.Tracer, iterations int) {
+	report, err := benchmarks.RunLlama2Benchmark(t, iterations)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	reports.PrintReports(report, "LLAMA2-7B-CUDA BENCHMARK")
 }
