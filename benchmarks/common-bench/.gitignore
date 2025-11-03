@@ -1,1 +1,6 @@
 logs.jsonl
+bench
+layer
+log.json
+prometheus.yml
+images/testfiled

@@ -2,16 +2,17 @@ package benchmarks
 
 import (
 	"bufio"
-	"common_bench/commands"
-	"common_bench/reports"
-	"common_bench/tracer"
 	"fmt"
 	"strings"
 	"time"
+
+	"common_bench/commands"
+	"common_bench/reports"
+	"common_bench/tracer"
 )
 
 const (
-	llama2ImgName = "183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/llama2-7b-cuda"
+	llama2ImgName = "localhost:5000/llama2-7b-cuda"
 )
 
 func RunLlama2Benchmark(tracer *tracer.Tracer, numIterations int) (*reports.TimingReport, error) {

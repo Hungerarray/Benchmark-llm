@@ -23,3 +23,16 @@ turns out the value on `--gpus`  actually calls out the device number, somehow, 
 but the value for my system with single gpu is `--gpus 0` which means GPU device #0 and not 0 gpus. 
 
 It seems `nerdctl` actually means add 1 gpu. and not gpu number 0.
+
+
+
+### Temp scratch
+
+# esgz
+
+cat /var/lib/containerd/io.containerd.content.v1.content/blobs/sha256/1b0e8a258240679e20d61225b2d57bf16be8cdd01efebf674a279345bfe7b8a9  | jq
+
+
+Right image. 
+Run on cloud 
+Network bandwidth - docker is giving 25 mbps vs estargz is doing 5 mbps

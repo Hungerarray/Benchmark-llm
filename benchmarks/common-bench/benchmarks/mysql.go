@@ -2,16 +2,17 @@ package benchmarks
 
 import (
 	"bufio"
-	"common_bench/commands"
-	"common_bench/reports"
-	"common_bench/tracer"
 	"fmt"
 	"strings"
 	"time"
+
+	"common_bench/commands"
+	"common_bench/reports"
+	"common_bench/tracer"
 )
 
 const (
-	imgName = "183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/mysql-8"
+	imgName = "localhost:5000/mysql-8"
 )
 
 var defaultEnv = []string{"MYSQL_RANDOM_ROOT_PASSWORD=1"}

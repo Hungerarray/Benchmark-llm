@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 const (
@@ -217,7 +219,51 @@ func ContainerLogs(containerId string) (io.Reader, func(), error) {
 }
 
 func Reset() error {
+	return reset_v2()
+}
+
+func reset_v2() error {
+	commands := []string{
+		"systemctl stop containerd",
+		"systemctl stop stargz-snapshotter",
+		"rm -rf /var/lib/containerd/",
+		"rm -rf /var/lib/containerd-stargz-grpc/",
+		"systemctl start stargz-snapshotter",
+		"systemctl start containerd",
+	}
+
+	for _, cmdStr := range commands {
+		cmdFields := strings.Fields(cmdStr)
+
+		cmd := exec.Command(cmdFields[0], cmdFields[1:]...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("cmd: %s, output: %s, %w", cmdStr, string(out), err)
+		}
+	}
+	return nil
+}
+
+func reset_v1() error {
 	// Remove all the images
+	if err := removeImages(); err != nil {
+		return err
+	}
+
+	// Remove all the content
+	if err := removeContents(); err != nil {
+		return err
+	}
+
+	// Remove all snapshots
+	if err := removeSnapshots(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func removeImages() error {
 	lstImageCmd := exec.Command("ctr", "image", "ls", "-q")
 	lstImageOut, err := lstImageCmd.Output()
 	if err != nil {
@@ -240,8 +286,10 @@ func Reset() error {
 	if err != nil {
 		return fmt.Errorf("%s, %w", string(out), err)
 	}
+	return nil
+}
 
-	// Remove all the content
+func removeContents() error {
 	lstContentCmd := exec.Command("ctr", "content", "ls", "-q")
 	lstContentOut, err := lstContentCmd.Output()
 	if err != nil {
@@ -260,9 +308,49 @@ func Reset() error {
 	rmCntArgs = append(rmCntArgs, contents...)
 
 	rmCntCmd := exec.Command("ctr", rmCntArgs...)
-	out, err = rmCntCmd.CombinedOutput()
+	out, err := rmCntCmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s, %w", string(out), err)
+	}
+
+	return nil
+}
+
+func removeSnapshots() error {
+	lstSnapshotCmd := exec.Command("ctr", "snapshot", "tree")
+	lstSnapshotOut, err := lstSnapshotCmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s, %w", string(lstSnapshotOut), err)
+	}
+
+	var snapshots []string
+	scanner := bufio.NewScanner(bytes.NewReader(lstSnapshotOut))
+	for scanner.Scan() {
+		line := scanner.Text()
+
+		line = strings.TrimFunc(line, func(r rune) bool {
+			if unicode.IsSpace(r) {
+				return true
+			}
+			if r == '\\' {
+				return true
+			}
+			if r == '_' {
+				return true
+			}
+			return false
+		})
+
+		snapshots = append(snapshots, line)
+	}
+
+	slices.Reverse(snapshots)
+	for _, snapshot := range snapshots {
+		rmCmd := exec.Command("ctr", "snapshot", "rm", snapshot)
+		rmOut, err := rmCmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s, %w", string(rmOut), err)
+		}
 	}
 
 	return nil
