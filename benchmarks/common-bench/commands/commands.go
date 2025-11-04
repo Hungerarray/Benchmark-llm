@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"common_bench/tracer"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -354,4 +355,74 @@ func removeSnapshots() error {
 	}
 
 	return nil
+}
+
+// LayerStats represents the stats for a single layer
+type LayerStats struct {
+	Digest         string  `json:"digest"`
+	Size           int64   `json:"size"`
+	FetchedSize    int64   `json:"fetchedSize"`
+	FetchedPercent float64 `json:"fetchedPercent"`
+}
+
+// AggregateStats represents aggregated statistics across all layers
+type AggregateStats struct {
+	TotalSize           int64
+	TotalFetchedSize    int64
+	TotalFetchedPercent float64
+	LayerCount          int
+	Layers              []LayerStats
+}
+
+// GetStargzStats executes cat command inside container to get stargz statistics
+func GetStargzStats(containerID string) (*AggregateStats, error) {
+	cmd := exec.Command(client, "exec", containerID, "cat", "/.stargz-snapshotter/*")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get stargz stats: %w\nOutput: %s", err, string(out))
+	}
+
+	stats := &AggregateStats{
+		Layers: make([]LayerStats, 0),
+	}
+
+	// Parse each line as a separate JSON object
+	scanner := bufio.NewScanner(bytes.NewReader(out))
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue
+		}
+
+		var layer LayerStats
+		if err := json.Unmarshal([]byte(line), &layer); err != nil {
+			continue // Skip malformed lines
+		}
+
+		stats.Layers = append(stats.Layers, layer)
+		stats.TotalSize += layer.Size
+		stats.TotalFetchedSize += layer.FetchedSize
+		stats.LayerCount++
+	}
+
+	if stats.LayerCount > 0 && stats.TotalSize > 0 {
+		stats.TotalFetchedPercent = (float64(stats.TotalFetchedSize) / float64(stats.TotalSize)) * 100
+	}
+
+	return stats, nil
+}
+
+// PrintStargzStats prints formatted stargz statistics
+func PrintStargzStats(stats *AggregateStats) {
+	if stats == nil || stats.LayerCount == 0 {
+		fmt.Printf("  ℹ No stargz stats available\n")
+		return
+	}
+
+	fmt.Printf("  📊 Stargz Statistics:\n")
+	fmt.Printf("     Total Layers: %d\n", stats.LayerCount)
+	fmt.Printf("     Total Size: %d bytes (%.2f MB)\n", stats.TotalSize, float64(stats.TotalSize)/1024/1024)
+	fmt.Printf("     Fetched Size: %d bytes (%.2f MB)\n", stats.TotalFetchedSize, float64(stats.TotalFetchedSize)/1024/1024)
+	fmt.Printf("     Fetched Percent: %.2f%%\n", stats.TotalFetchedPercent)
+	fmt.Printf("     Savings: %d bytes (%.2f MB)\n\n", stats.TotalSize-stats.TotalFetchedSize, float64(stats.TotalSize-stats.TotalFetchedSize)/1024/1024)
 }

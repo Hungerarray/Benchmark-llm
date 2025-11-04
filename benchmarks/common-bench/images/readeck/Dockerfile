@@ -1,0 +1,1 @@
+FROM codeberg.org/readeck/readeck:latest

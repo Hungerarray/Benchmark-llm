@@ -144,6 +144,17 @@ func runLlama2(tracer *tracer.Tracer, opts llama2RunOpts) (*reports.Timing, erro
 	}
 	fmt.Printf("  ✓ Container started and LlamaEdge API ready (%v)\n", runDur)
 
+	// Get stargz stats for esgz images
+	if opts.LazyPull {
+		fmt.Printf("  → Fetching stargz statistics\n")
+		stats, err := commands.GetStargzStats(cntId)
+		if err != nil {
+			fmt.Printf("  ⚠ Could not fetch stargz stats: %v\n", err)
+		} else {
+			commands.PrintStargzStats(stats)
+		}
+	}
+
 	fmt.Printf("  → Removing container\n")
 	rmDur, err := commands.RemoveContainer(tracer, cntId)
 	if err != nil {

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+PREFIX=183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/
+
 retry_until_success() {
   local cmd="$*"
   until $cmd; do
@@ -8,10 +10,10 @@ retry_until_success() {
   done
 }
 
-imgs=({mysql-8,llama2-7b-cuda}{:base,:esgz,:esgz-opt})
+imgs=({llama-3-2-1b,bert}{:base,:esgz,:esgz-opt})
 
 for i in "${imgs[@]}"; do
-  img="localhost:5000/${i}"
+  img="${PREFIX}${i}"
   echo "=== Pushing image: ${img} ==="
 
   retry_until_success nerdctl push ${img}

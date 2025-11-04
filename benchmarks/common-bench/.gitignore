@@ -4,3 +4,4 @@ layer
 log.json
 prometheus.yml
 images/testfiled
+images/llama-3.2-1B/models/
