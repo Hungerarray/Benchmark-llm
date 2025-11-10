@@ -48,29 +48,54 @@ PREFIX=183017936378.dkr.ecr.ap-south-1.amazonaws.com/inferent-benchmark/
 #
 # nerdctl build -t ${IMG}:base ./readeck
 # ctr-remote image optimize --oci --no-optimize ${IMG}:base ${IMG}:esgz
-# ctr-remote image optimize --oci --gpus 0 ${IMG}:base ${IMG}:esgz-opt
+# ctr-remote image optimize --oci ${IMG}:base ${IMG}:esgz-opt
 #
 # echo
 
-# Creating wordpress images
+# Creating bert images
 
-#
 # IMG=${PREFIX}bert
-#
+
 # nerdctl build -t ${IMG}:base ./bert
 # ctr-remote image optimize --oci --no-optimize ${IMG}:base ${IMG}:esgz
-# ctr-remote image optimize --oci --gpus 0 ${IMG}:base ${IMG}:esgz-opt
-#
+# ctr-remote image optimize --oci ${IMG}:base ${IMG}:esgz-opt
+# ctr-remote image optimize --oci --period 30 ${IMG}:base ${IMG}:esgz-opt-ext
+
 # echo
 
 # Creating llama-3.2-1B images
 
-echo "=== Creating llama-3-2-1B images ==="
+# echo "=== Creating llama-3-2-1B images ==="
 
-IMG=${PREFIX}llama-3-2-1b
+# IMG=${PREFIX}llama-3-2-1b
 
-nerdctl build -t ${IMG}:base ./llama-3.2-1B
-ctr-remote image optimize --oci --no-optimize ${IMG}:base ${IMG}:esgz
-ctr-remote image optimize --oci --gpus 0 ${IMG}:base ${IMG}:esgz-opt
+# nerdctl build -t ${IMG}:base ./llama-3.2-1B
+# ctr-remote image optimize --oci --no-optimize ${IMG}:base ${IMG}:esgz
+# ctr-remote image optimize --oci ${IMG}:base ${IMG}:esgz-opt
+# ctr-remote image optimize --oci --period 30 ${IMG}:base ${IMG}:esgz-opt-ext
+
+# echo
+
+# Creating mistral images
+
+echo "=== Creating mistral images ==="
+
+IMG=${PREFIX}mistral
+
+nerdctl build -t ${IMG}:base ./mistral
+ctr-remote image optimize --oci --no-optimize --reuse ${IMG}:base ${IMG}:esgz
+ctr-remote image optimize --oci --reuse --period 30 ${IMG}:base ${IMG}:esgz-opt
+
+echo
+
+# Creating qwen images
+
+echo "=== Creating qwen images ==="
+
+IMG=${PREFIX}qwen
+
+nerdctl build -t ${IMG}:base ./qwen
+ctr-remote image optimize --oci --no-optimize --reuse ${IMG}:base ${IMG}:esgz
+ctr-remote image optimize --oci --reuse --period 30 ${IMG}:base ${IMG}:esgz-opt
 
 echo

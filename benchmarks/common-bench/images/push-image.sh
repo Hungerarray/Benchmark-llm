@@ -10,7 +10,7 @@ retry_until_success() {
   done
 }
 
-imgs=({llama-3-2-1b,bert}{:base,:esgz,:esgz-opt})
+imgs=({mistral,qwen}{:base,:esgz,:esgz-opt})
 
 for i in "${imgs[@]}"; do
   img="${PREFIX}${i}"

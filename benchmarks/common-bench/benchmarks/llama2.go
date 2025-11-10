@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	llama2ImgName = "localhost:5000/llama2-7b-cuda"
+	llama2ImgName = aws_ecr + "llama2-7b-cuda"
 )
 
 func RunLlama2Benchmark(tracer *tracer.Tracer, numIterations int) (*reports.TimingReport, error) {
@@ -145,12 +145,14 @@ func runLlama2(tracer *tracer.Tracer, opts llama2RunOpts) (*reports.Timing, erro
 	fmt.Printf("  ✓ Container started and LlamaEdge API ready (%v)\n", runDur)
 
 	// Get stargz stats for esgz images
+	var stargzStats *commands.AggregateStats
 	if opts.LazyPull {
 		fmt.Printf("  → Fetching stargz statistics\n")
 		stats, err := commands.GetStargzStats(cntId)
 		if err != nil {
 			fmt.Printf("  ⚠ Could not fetch stargz stats: %v\n", err)
 		} else {
+			stargzStats = stats
 			commands.PrintStargzStats(stats)
 		}
 	}
@@ -163,10 +165,11 @@ func runLlama2(tracer *tracer.Tracer, opts llama2RunOpts) (*reports.Timing, erro
 	fmt.Printf("  ✓ Container removed (%v)\n", rmDur)
 
 	return &reports.Timing{
-		Pull:   pullDur,
-		Create: createDur,
-		Run:    runDur,
-		Remove: rmDur,
+		Pull:        pullDur,
+		Create:      createDur,
+		Run:         runDur,
+		Remove:      rmDur,
+		StargzStats: stargzStats,
 	}, nil
 }
 

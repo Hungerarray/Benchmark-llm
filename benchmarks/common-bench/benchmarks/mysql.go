@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	imgName = "localhost:5000/mysql-8"
+	imgName = aws_ecr + "mysql-8"
 )
 
 var defaultEnv = []string{"MYSQL_RANDOM_ROOT_PASSWORD=1"}
@@ -152,12 +152,14 @@ func runMYSQL(tracer *tracer.Tracer, opts mysqlRunOpts) (*reports.Timing, error)
 	fmt.Printf("  ✓ Container started and ready (%v)\n", runDur)
 
 	// Get stargz stats for esgz images
+	var stargzStats *commands.AggregateStats
 	if opts.LazyPull {
 		fmt.Printf("  → Fetching stargz statistics\n")
 		stats, err := commands.GetStargzStats(cntId)
 		if err != nil {
 			fmt.Printf("  ⚠ Could not fetch stargz stats: %v\n", err)
 		} else {
+			stargzStats = stats
 			commands.PrintStargzStats(stats)
 		}
 	}
@@ -170,10 +172,11 @@ func runMYSQL(tracer *tracer.Tracer, opts mysqlRunOpts) (*reports.Timing, error)
 	fmt.Printf("  ✓ Container removed (%v)\n", rmDur)
 
 	return &reports.Timing{
-		Pull:   pullDur,
-		Create: createDur,
-		Run:    runDur,
-		Remove: rmDur,
+		Pull:        pullDur,
+		Create:      createDur,
+		Run:         runDur,
+		Remove:      rmDur,
+		StargzStats: stargzStats,
 	}, nil
 }
 

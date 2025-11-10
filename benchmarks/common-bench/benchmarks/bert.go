@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	bertImgName = "localhost:5000/bert-base"
+	bertImgName = aws_ecr + "bert"
 )
 
 func RunBertBenchmark(tracer *tracer.Tracer, numIterations int) (*reports.TimingReport, error) {
@@ -141,12 +141,14 @@ func runBert(tracer *tracer.Tracer, opts bertRunOpts) (*reports.Timing, error) {
 	fmt.Printf("  ✓ Container started and Uvicorn ready (%v)\n", runDur)
 
 	// Get stargz stats for esgz images
+	var stargzStats *commands.AggregateStats
 	if opts.LazyPull {
 		fmt.Printf("  → Fetching stargz statistics\n")
 		stats, err := commands.GetStargzStats(cntId)
 		if err != nil {
 			fmt.Printf("  ⚠ Could not fetch stargz stats: %v\n", err)
 		} else {
+			stargzStats = stats
 			commands.PrintStargzStats(stats)
 		}
 	}
@@ -159,10 +161,11 @@ func runBert(tracer *tracer.Tracer, opts bertRunOpts) (*reports.Timing, error) {
 	fmt.Printf("  ✓ Container removed (%v)\n", rmDur)
 
 	return &reports.Timing{
-		Pull:   pullDur,
-		Create: createDur,
-		Run:    runDur,
-		Remove: rmDur,
+		Pull:        pullDur,
+		Create:      createDur,
+		Run:         runDur,
+		Remove:      rmDur,
+		StargzStats: stargzStats,
 	}, nil
 }
 
@@ -177,7 +180,7 @@ func waitForBertStart(cntId string) error {
 	for scanner.Scan() {
 		line := scanner.Text()
 
-		if strings.Contains(line, "Uvicorn running on http://0.0.0.0:8000") {
+		if strings.Contains(line, "Uvicorn running") {
 			break
 		}
 	}

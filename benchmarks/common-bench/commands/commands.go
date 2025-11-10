@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 const (
@@ -129,7 +132,7 @@ func CreateContainer(tracer *tracer.Tracer, opts CreateContainerOpts) (string, t
 	}
 
 	for _, e := range opts.Env {
-		args = append(args, fmt.Sprintf("-e %s", e))
+		args = append(args, "-e", e)
 	}
 
 	args = append(args, opts.Image)
@@ -207,15 +210,29 @@ func ContainerLogs(containerId string) (io.Reader, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, nil, err
+	}
 
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
 	}
 
-	return stdout, func() {
+	reader, writer := io.Pipe()
+
+	go func() {
+		_, _ = io.Copy(writer, stdout)
+	}()
+	go func() {
+		_, _ = io.Copy(writer, stderr)
+	}()
+
+	return reader, func() {
 		cmd.Process.Signal(syscall.SIGTERM)
 
 		cmd.Wait()
+		writer.Close()
 	}, nil
 }
 
@@ -225,8 +242,9 @@ func Reset() error {
 
 func reset_v2() error {
 	commands := []string{
-		"systemctl stop containerd",
+		"rm -rf /var/lib/containerd-stargz-grpc/", // on some experiments, without this command the fs isn't unmounted properly
 		"systemctl stop stargz-snapshotter",
+		"systemctl stop containerd",
 		"rm -rf /var/lib/containerd/",
 		"rm -rf /var/lib/containerd-stargz-grpc/",
 		"systemctl start stargz-snapshotter",
@@ -239,9 +257,26 @@ func reset_v2() error {
 		cmd := exec.Command(cmdFields[0], cmdFields[1:]...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("cmd: %s, output: %s, %w", cmdStr, string(out), err)
+			outStr := string(out)
+			if strings.Contains(outStr, "rm: cannot remove") {
+				fmt.Printf("<<error>> cmd: %s, output: %s, %v", cmdStr, outStr, err)
+				continue
+			}
+			return fmt.Errorf("cmd: %s, output: %s, %w", cmdStr, outStr, err)
 		}
 	}
+
+	cmdField := []string{"ls", "/var/lib/containerd-stargz-grpc/snapshotter/snapshots"}
+	cmd := exec.Command(cmdField[0], cmdField[1:]...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("cmd: %s, output: %s, %w", strings.Join(cmdField, " "), string(out), err)
+	}
+	outStr := strings.TrimSpace(string(out))
+	if len(outStr) != 0 {
+		return fmt.Errorf("failed to reset snapshots")
+	}
+
 	return nil
 }
 
@@ -376,7 +411,7 @@ type AggregateStats struct {
 
 // GetStargzStats executes cat command inside container to get stargz statistics
 func GetStargzStats(containerID string) (*AggregateStats, error) {
-	cmd := exec.Command(client, "exec", containerID, "cat", "/.stargz-snapshotter/*")
+	cmd := exec.Command(client, "exec", containerID, "sh", "-c", "cat /.stargz-snapshotter/*")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get stargz stats: %w\nOutput: %s", err, string(out))
@@ -425,4 +460,69 @@ func PrintStargzStats(stats *AggregateStats) {
 	fmt.Printf("     Fetched Size: %d bytes (%.2f MB)\n", stats.TotalFetchedSize, float64(stats.TotalFetchedSize)/1024/1024)
 	fmt.Printf("     Fetched Percent: %.2f%%\n", stats.TotalFetchedPercent)
 	fmt.Printf("     Savings: %d bytes (%.2f MB)\n\n", stats.TotalSize-stats.TotalFetchedSize, float64(stats.TotalSize-stats.TotalFetchedSize)/1024/1024)
+}
+
+// UpdateStargzConfig updates the chunk_size in the stargz-grpc config file
+func UpdateStargzConfig(chunkSize int64) error {
+	configPath := "/etc/containerd-stargz-grpc/config.toml"
+
+	// Read current config
+	currentConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		return fmt.Errorf("failed to read config: %w", err)
+	}
+
+	// Parse TOML into a generic map to preserve all fields
+	var config map[string]interface{}
+	if err := toml.Unmarshal(currentConfig, &config); err != nil {
+		return fmt.Errorf("failed to parse TOML config: %w", err)
+	}
+
+	// Ensure blob section exists
+	if config["blob"] == nil {
+		config["blob"] = make(map[string]interface{})
+	}
+
+	// Update chunk_size in the blob section
+	blobSection := config["blob"].(map[string]interface{})
+	blobSection["chunk_size"] = chunkSize
+
+	// Marshal back to TOML
+	newConfig, err := toml.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("failed to marshal TOML config: %w", err)
+	}
+
+	// Write updated config
+	if err := os.WriteFile(configPath, newConfig, 0644); err != nil {
+		return fmt.Errorf("failed to write config: %w", err)
+	}
+
+	return nil
+}
+
+// RestartStargzSnapshotter restarts the stargz-snapshotter service
+func RestartStargzSnapshotter() error {
+	commands := []string{
+		"systemctl stop stargz-snapshotter",
+		"systemctl stop containerd",
+		"systemctl start stargz-snapshotter",
+		"systemctl start containerd",
+	}
+
+	for _, cmdStr := range commands {
+		cmdFields := strings.Fields(cmdStr)
+		cmd := exec.Command(cmdFields[0], cmdFields[1:]...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("cmd: %s, output: %s, %w", cmdStr, string(out), err)
+		}
+
+		// Wait a bit for service to fully start
+		if strings.Contains(cmdStr, "start") {
+			time.Sleep(2 * time.Second)
+		}
+	}
+
+	return nil
 }

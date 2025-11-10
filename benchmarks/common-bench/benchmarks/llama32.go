@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	llama32ImgName = "localhost:5000/llama-3.2-1B"
+	llama32ImgName = aws_ecr + "llama-3-2-1b"
 )
 
 func RunLlama32Benchmark(tracer *tracer.Tracer, numIterations int) (*reports.TimingReport, error) {
@@ -52,7 +52,7 @@ func RunLlama32Benchmark(tracer *tracer.Tracer, numIterations int) (*reports.Tim
 		}
 
 		resp.ESGZTiming = append(resp.ESGZTiming, *timing)
-		fmt.Printf("[Stage 2/3] ESGZ complete. Cleaning up...\n")
+		fmt.Printf("[Stage 2/3] ESGZ Completed. Cleaning up...\n")
 		if err := commands.Reset(); err != nil {
 			return nil, err
 		}
@@ -141,12 +141,14 @@ func runLlama32(tracer *tracer.Tracer, opts llama32RunOpts) (*reports.Timing, er
 	fmt.Printf("  ✓ Container started and Uvicorn ready (%v)\n", runDur)
 
 	// Get stargz stats for esgz images
+	var stargzStats *commands.AggregateStats
 	if opts.LazyPull {
 		fmt.Printf("  → Fetching stargz statistics\n")
 		stats, err := commands.GetStargzStats(cntId)
 		if err != nil {
 			fmt.Printf("  ⚠ Could not fetch stargz stats: %v\n", err)
 		} else {
+			stargzStats = stats
 			commands.PrintStargzStats(stats)
 		}
 	}
@@ -159,10 +161,11 @@ func runLlama32(tracer *tracer.Tracer, opts llama32RunOpts) (*reports.Timing, er
 	fmt.Printf("  ✓ Container removed (%v)\n", rmDur)
 
 	return &reports.Timing{
-		Pull:   pullDur,
-		Create: createDur,
-		Run:    runDur,
-		Remove: rmDur,
+		Pull:        pullDur,
+		Create:      createDur,
+		Run:         runDur,
+		Remove:      rmDur,
+		StargzStats: stargzStats,
 	}, nil
 }
 
@@ -173,11 +176,14 @@ func waitForLlama32Start(cntId string) error {
 	}
 	defer close()
 
+	fmt.Println("<<debug>> waiting for logs from container ", cntId)
+
 	scanner := bufio.NewScanner(logStream)
 	for scanner.Scan() {
 		line := scanner.Text()
+		fmt.Println("<<debug>> got line: ", line)
 
-		if strings.Contains(line, "Uvicorn running on http://0.0.0.0:8000") {
+		if strings.Contains(line, "Uvicorn running") {
 			break
 		}
 	}
