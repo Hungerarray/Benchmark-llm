@@ -5,3 +5,5 @@ log.json
 prometheus.yml
 images/testfiled
 images/llama-3.2-1B/models/
+images/mistral/models/
+images/qwen/models/
